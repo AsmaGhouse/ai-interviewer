@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Log In — AI Interviewer</title>
+  <link rel="icon" href="data:," />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/auth.css?v=1" />
+</head>
+<body>
+  <header class="auth-nav">
+    <a href="/" class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+          <line x1="12" x2="12" y1="19" y2="22"/>
+        </svg>
+      </span>
+      <span>AI Interviewer</span>
+    </a>
+    <a href="/" class="back-link">← Back to Home</a>
+  </header>
+
+  <main class="auth-main">
+    <section class="auth-card">
+      <div class="auth-head">
+        <h1>Welcome back</h1>
+        <p>Log in with your email and password to continue practicing.</p>
+      </div>
+
+      <div id="loginAlert" class="auth-alert hidden" role="alert"></div>
+
+      <form id="loginForm" novalidate>
+        <div class="form-group">
+          <label for="email">Email address</label>
+          <input id="email" name="email" type="email" required autocomplete="email" placeholder="you@example.com" />
+        </div>
+        <div class="form-group">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" required autocomplete="current-password" placeholder="Enter your password" />
+        </div>
+        <button id="loginBtn" type="submit" class="btn btn-primary">Log In</button>
+      </form>
+
+      <div class="divider">or</div>
+
+      <button id="tryDemoBtn" type="button" class="btn btn-demo">
+        Try Demo (One-Click Access)
+      </button>
+      <p class="demo-hint">For recruiters &amp; reviewers — test the full interview flow without an account.</p>
+
+      <p class="auth-footer">
+        Don't have an account? <a href="/signup">Sign up</a>
+      </p>
+    </section>
+  </main>
+
+  <script>
+    const alertBox = document.getElementById("loginAlert");
+    const showErr = (msg) => {
+      alertBox.textContent = msg;
+      alertBox.classList.remove("hidden");
+    };
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      alertBox.classList.add("hidden");
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+      if (!email || !password) {
+        showErr("Please enter both your email and password.");
+        return;
+      }
+
+      const btn = document.getElementById("loginBtn");
+      btn.disabled = true;
+      btn.textContent = "Logging in...";
+      try {
+        const resp = await fetch("/api/v1/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          throw new Error(data?.error?.message || "Invalid email or password.");
+        }
+        window.location.href = "/interview";
+      } catch (err) {
+        showErr(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Log In";
+      }
+    });
+
+    document.getElementById("tryDemoBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("tryDemoBtn");
+      btn.disabled = true;
+      btn.textContent = "Opening Demo...";
+      try {
+        const resp = await fetch("/api/v1/auth/demo", { method: "POST" });
+        if (!resp.ok) throw new Error("Could not start demo session.");
+        window.location.href = "/interview";
+      } catch (err) {
+        showErr(err.message);
+        btn.disabled = false;
+        btn.textContent = "Try Demo (One-Click Access)";
+      }
+    });
+  </script>
+</body>
+</html>
