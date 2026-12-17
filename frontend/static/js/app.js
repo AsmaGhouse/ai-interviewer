@@ -363,6 +363,28 @@
   });
 
   async function connectLiveKitAvatar(videoInfo) {
+    if (videoInfo.embed_url) {
+      // Stop duplicate local camera preview since bey.chat already shows self-view
+      if (state.localStream) {
+        state.localStream.getVideoTracks().forEach((t) => t.stop());
+      }
+      const localVideo = $("localVideo");
+      if (localVideo) {
+        localVideo.srcObject = null;
+        localVideo.classList.add("hidden");
+      }
+      const localStage = $("localStage");
+      if (localStage) localStage.classList.add("hidden");
+      const grid = $("videoStageGrid");
+      if (grid) grid.classList.add("single-stage");
+
+      const frame = $("avatarEmbedFrame");
+      frame.src = videoInfo.embed_url;
+      frame.classList.remove("hidden");
+      $("avatarPlaceholder").classList.add("hidden");
+      state.remoteAvatarActive = true;
+      return;
+    }
     if (!window.LivekitClient || !videoInfo.livekit_url || !videoInfo.livekit_token) {
       $("videoStatusText").textContent = `Beyond Presence room ${videoInfo.room_name} ready.`;
       return;
@@ -403,6 +425,19 @@
     if (avatarVideo) {
       avatarVideo.srcObject = null;
       avatarVideo.classList.add("hidden");
+    }
+    const avatarFrame = $("avatarEmbedFrame");
+    if (avatarFrame) {
+      avatarFrame.src = "about:blank";
+      avatarFrame.classList.add("hidden");
+    }
+    const localStage = $("localStage");
+    if (localStage) localStage.classList.remove("hidden");
+    const grid = $("videoStageGrid");
+    if (grid) grid.classList.remove("single-stage");
+    const videoPanel = $("videoPanel");
+    if (videoPanel && state.mode !== "video") {
+      videoPanel.classList.add("hidden");
     }
     const avatarPlaceholder = $("avatarPlaceholder");
     if (avatarPlaceholder) {
@@ -527,6 +562,23 @@
     log.appendChild(box);
     log.scrollTop = log.scrollHeight;
   }
+
+  // Tear down Beyond Presence embed if the call inside the iframe ends
+  window.addEventListener("message", (event) => {
+    if (!event.origin || !event.origin.includes("bey.chat")) return;
+    const payload = typeof event.data === "string" ? event.data.toLowerCase() : JSON.stringify(event.data || {}).toLowerCase();
+    if (payload.includes("end") || payload.includes("hangup") || payload.includes("disconnect") || payload.includes("leave")) {
+      const avatarFrame = $("avatarEmbedFrame");
+      if (avatarFrame) {
+        avatarFrame.src = "about:blank";
+        avatarFrame.classList.add("hidden");
+      }
+      const placeholder = $("avatarPlaceholder");
+      if (placeholder) placeholder.classList.remove("hidden");
+      $("videoStatusText").textContent = "Avatar call ended. Continue with voice/text below or click End Interview.";
+      state.remoteAvatarActive = false;
+    }
+  });
 
   $("replayAudioBtn").addEventListener("click", () => {
     if (state.lastSpokenText) {

@@ -18,11 +18,12 @@ from app.schemas.interview import (
     VideoSessionRequest,
     VideoSessionResponse,
 )
-from app.services.avatar_service import create_video_session
+from app.services.avatar_service import create_video_session, verify_beyond_presence_key
 from app.services.groq_service import groq_service
 from app.services.interview_service import end_interview, start_interview, submit_answer
 
 router = APIRouter(prefix="/sessions", tags=["interviews"])
+video_router = APIRouter(tags=["video"])
 
 
 @router.post("/{session_id}/interview/start", response_model=StartInterviewResponse)
@@ -113,7 +114,15 @@ def create_video_session_endpoint(
     return create_video_session(
         session_id=session.id,
         consent_given=payload.consent_given,
+        target_role=session.target_role,
+        candidate_name=session.candidate_name,
     )
+
+
+@video_router.get("/video/verify")
+def verify_video_provider_endpoint() -> dict:
+    """Verify Beyond Presence API key using GET /v1/auth/verify and list available avatars."""
+    return verify_beyond_presence_key()
 
 
 @router.post("/{session_id}/interview/transcribe")

@@ -103,5 +103,6 @@ class VideoSessionResponse(BaseModel):
     livekit_token: Optional[str] = None
     avatar_id: Optional[str] = None
     beyond_presence_session_id: Optional[str] = None
+    embed_url: Optional[str] = None
     fallback_mode: str = "text"
     message: str

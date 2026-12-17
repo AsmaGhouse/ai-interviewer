@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI Interviewer — Resume-Aware Mock Interview</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="/static/css/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=10" />
 </head>
 
 <body>
@@ -203,7 +203,7 @@
 
       <!-- Video Avatar Panel (shown only in video mode) -->
       <div id="videoPanel" class="video-panel hidden">
-        <div class="video-stage-grid">
+        <div id="videoStageGrid" class="video-stage-grid">
           <div class="avatar-stage">
             <div id="avatarPlaceholder" class="avatar-placeholder">
               <div id="localAvatarVisual" class="human-avatar-frame">
@@ -219,9 +219,15 @@
               <p id="videoStatusText" class="small-text">Connecting to Beyond Presence Avatar...</p>
             </div>
             <video id="avatarVideo" autoplay playsinline class="avatar-video hidden"></video>
+            <iframe
+              id="avatarEmbedFrame"
+              class="avatar-embed hidden"
+              allow="camera; microphone; fullscreen; autoplay"
+              title="Beyond Presence AI Interviewer"
+            ></iframe>
             <audio id="avatarAudio" autoplay class="hidden"></audio>
           </div>
-          <div class="local-stage">
+          <div id="localStage" class="local-stage">
             <video id="localVideo" autoplay muted playsinline class="local-preview hidden"></video>
             <span id="localCamLabel" class="small-text muted">Your Camera</span>
           </div>
@@ -315,7 +321,7 @@
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
-  <script src="/static/js/app.js?v=8"></script>
+  <script src="/static/js/app.js?v=10"></script>
 </body>
 
 </html>

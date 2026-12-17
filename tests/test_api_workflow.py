@@ -252,7 +252,7 @@ def test_video_session_fallback_when_unconfigured(client, monkeypatch):
     assert workspace.status_code == 200
     assert 'id="videoPanel"' in workspace.text
     assert 'id="localVideo"' in workspace.text
-    assert "/static/js/app.js?v=8" in workspace.text
+    assert "/static/js/app.js?v=10" in workspace.text
 
 
 def test_voice_transcription_endpoint(client):
@@ -408,3 +408,55 @@ def test_auth_signup_login_and_demo_flow(client):
 
     out = client.post("/api/v1/auth/logout")
     assert out.status_code == 200
+
+
+def test_beyond_presence_verify_and_managed_livekit_rooms(client, monkeypatch):
+    from unittest.mock import MagicMock
+    from app.core.config import get_settings
+
+    monkeypatch.setenv("BEYOND_PRESENCE_API_KEY", "test-bey-key")
+    monkeypatch.setenv("LIVEKIT_URL", "")
+    get_settings.cache_clear()
+
+    verify_resp = MagicMock(status_code=200)
+    av_resp = MagicMock(status_code=200)
+    av_resp.json.return_value = {"data": [{"id": "av-1", "name": "Studio Avatar"}]}
+    ag_resp = MagicMock(status_code=200)
+    ag_resp.json.return_value = {"data": [{"id": "ag-1"}]}
+    room_resp = MagicMock(status_code=201)
+    room_resp.json.return_value = {
+        "id": "room-1",
+        "room_name": "bey-room-1",
+        "livekit_url": "wss://bey.livekit.cloud",
+        "livekit_token": "tok-abc",
+    }
+
+    mock_client = MagicMock()
+    mock_client.__enter__.return_value = mock_client
+    mock_client.get.side_effect = [verify_resp, av_resp, av_resp, ag_resp]
+    mock_client.post.return_value = room_resp
+
+    with patch("app.services.avatar_service.httpx.Client", return_value=mock_client):
+        ver = client.get("/api/v1/video/verify")
+        assert ver.status_code == 200
+        assert ver.json()["valid"] is True
+        assert ver.json()["avatars"][0]["id"] == "av-1"
+
+        res = client.post(
+            "/api/v1/sessions",
+            json={"candidate_name": "Alex", "target_role": "Python Developer"},
+        )
+        sid = res.json()["session_id"]
+        headers = {"X-Session-Token": res.json()["session_token"]}
+
+        vid = client.post(
+            f"/api/v1/sessions/{sid}/video/session",
+            headers=headers,
+            json={"consent_given": True},
+        )
+        assert vid.status_code == 200
+        assert vid.json()["available"] is True
+        assert vid.json()["livekit_url"] == "wss://bey.livekit.cloud"
+        assert vid.json()["livekit_token"] == "tok-abc"
+
+    get_settings.cache_clear()

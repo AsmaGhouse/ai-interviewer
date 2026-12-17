@@ -92,6 +92,7 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(sessions.router, prefix="/api/v1")
 app.include_router(resumes.router, prefix="/api/v1")
 app.include_router(interviews.router, prefix="/api/v1")
+app.include_router(interviews.video_router, prefix="/api/v1")
 app.include_router(results.router, prefix="/api/v1")
 
 

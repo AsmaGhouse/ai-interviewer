@@ -411,6 +411,10 @@ textarea:focus {
   align-items: stretch;
 }
 
+.video-stage-grid.single-stage {
+  grid-template-columns: 1fr;
+}
+
 .avatar-stage {
   min-height: 180px;
   display: grid;
@@ -445,6 +449,14 @@ textarea:focus {
   max-height: 260px;
   border-radius: 8px;
   object-fit: cover;
+}
+
+.avatar-embed {
+  width: 100%;
+  height: 340px;
+  border: none;
+  border-radius: 8px;
+  background: #0f172a;
 }
 
 .human-avatar-frame {

@@ -37,13 +37,54 @@ def _create_livekit_token(
     return jwt.encode(payload, api_secret, algorithm="HS256")
 
 
+def verify_beyond_presence_key() -> dict:
+    """Verify BEYOND_PRESENCE_API_KEY via GET /v1/auth/verify and list available avatars."""
+    settings = get_settings()
+    api_key = settings.BEYOND_PRESENCE_API_KEY.strip()
+    if not api_key:
+        return {"configured": False, "valid": False, "avatars": [], "message": "BEYOND_PRESENCE_API_KEY is empty."}
+
+    base_url = settings.BEYOND_PRESENCE_API_URL.rstrip("/")
+    headers = {"x-api-key": api_key}
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            verify_resp = client.get(f"{base_url}/auth/verify", headers=headers)
+            av_resp = client.get(f"{base_url}/avatars", headers=headers)
+        avatars = []
+        if av_resp.status_code == 200:
+            av_data = av_resp.json()
+            items = av_data.get("data") if isinstance(av_data, dict) else av_data
+            if isinstance(items, list):
+                avatars = [
+                    {"id": item.get("id"), "name": item.get("name")}
+                    for item in items[:10]
+                    if isinstance(item, dict)
+                ]
+        return {
+            "configured": True,
+            "valid": 200 <= verify_resp.status_code < 300,
+            "verify_status": verify_resp.status_code,
+            "avatars_status": av_resp.status_code,
+            "avatars": avatars,
+        }
+    except (httpx.TimeoutException, httpx.RequestError) as exc:
+        return {
+            "configured": True,
+            "valid": False,
+            "avatars": [],
+            "message": f"Network error verifying Beyond Presence key: {type(exc).__name__}",
+        }
+
+
 def _create_managed_beyond_presence_session(
     api_key: str,
     base_url: str,
     avatar_id_hint: str,
     session_id: str,
+    target_role: str = "",
+    candidate_name: str = "",
 ) -> VideoSessionResponse:
-    """Try Beyond Presence hosted call/room API when only BEYOND_PRESENCE_API_KEY is set."""
+    """Use Beyond Presence /v1/livekit-rooms or /v1/calls with BEYOND_PRESENCE_API_KEY."""
     headers = {"x-api-key": api_key, "Content-Type": "application/json"}
     try:
         with httpx.Client(timeout=15.0) as client:
@@ -57,7 +98,7 @@ def _create_managed_beyond_presence_session(
                     if isinstance(items, list) and items:
                         avatar_id = str(items[0].get("id") or "")
 
-            # 2. Try /v1/agents -> /v1/calls (Beyond Presence managed LiveKit room)
+            # 2. Resolve or create an agent
             agent_id = ""
             ag_resp = client.get(f"{base_url}/agents", headers=headers)
             if ag_resp.status_code == 200:
@@ -67,52 +108,88 @@ def _create_managed_beyond_presence_session(
                     agent_id = str(ag_items[0].get("id") or "")
 
             if not agent_id and avatar_id:
+                role_ctx = f" for a {target_role} role" if target_role else ""
+                cand_ctx = f" interviewing {candidate_name}" if candidate_name else ""
                 create_ag = client.post(
                     f"{base_url}/agents",
                     headers=headers,
                     json={
                         "name": "AI Interviewer",
                         "avatar_id": avatar_id,
-                        "system_prompt": "You are a helpful mock interviewer.",
+                        "system_prompt": f"You are a professional mock interviewer{role_ctx}{cand_ctx}. Ask one clear question at a time.",
                     },
                 )
                 if create_ag.status_code in (200, 201):
                     agent_id = str(create_ag.json().get("id") or "")
 
             if agent_id:
-                call_resp = client.post(
-                    f"{base_url}/calls",
-                    headers=headers,
-                    json={"agent_id": agent_id},
-                )
-                if call_resp.status_code in (200, 201):
-                    cdata = call_resp.json()
-                    lk_url = cdata.get("livekit_url")
-                    lk_token = cdata.get("livekit_token")
-                    if lk_url and lk_token:
-                        return VideoSessionResponse(
-                            available=True,
-                            provider="beyond_presence",
-                            room_name=cdata.get("room_name") or f"bey-{session_id[:8]}",
-                            livekit_url=lk_url,
-                            livekit_token=lk_token,
-                            avatar_id=avatar_id or agent_id,
-                            beyond_presence_session_id=str(cdata.get("id") or ""),
-                            fallback_mode="text",
-                            message="Beyond Presence managed avatar session initialised.",
+                # Try documented /v1/livekit-rooms first, then /v1/calls
+                last_resp = None
+                for endpoint, payload in (
+                    ("/livekit-rooms", {"agent_id": agent_id, "tags": {"session_id": session_id}}),
+                    ("/calls", {"agent_id": agent_id}),
+                ):
+                    resp = client.post(f"{base_url}{endpoint}", headers=headers, json=payload)
+                    if resp.status_code == 429:
+                        retry_after = min(2.0, float(resp.headers.get("Retry-After", "1") or 1))
+                        time.sleep(retry_after)
+                        resp = client.post(f"{base_url}{endpoint}", headers=headers, json=payload)
+                    last_resp = resp
+                    if resp.status_code in (200, 201):
+                        cdata = resp.json()
+                        lk_url = cdata.get("livekit_url")
+                        lk_token = cdata.get("livekit_token")
+                        if lk_url and lk_token:
+                            return VideoSessionResponse(
+                                available=True,
+                                provider="beyond_presence",
+                                room_name=cdata.get("room_name") or f"bey-{session_id[:8]}",
+                                livekit_url=lk_url,
+                                livekit_token=lk_token,
+                                avatar_id=avatar_id or agent_id,
+                                beyond_presence_session_id=str(cdata.get("id") or ""),
+                                fallback_mode="text",
+                                message="Beyond Presence managed avatar session initialised.",
+                            )
+                    if resp.status_code not in (404, 405):
+                        break
+
+                status_code = last_resp.status_code if last_resp is not None else 502
+                raw_body = last_resp.text[:200] if last_resp is not None else ""
+                provider_detail = ""
+                if last_resp is not None:
+                    try:
+                        err_json = last_resp.json()
+                        provider_detail = str(
+                            err_json.get("detail")
+                            or err_json.get("message")
+                            or err_json.get("error")
+                            or ""
                         )
+                    except Exception:
+                        provider_detail = raw_body
                 logger.warning(
-                    "Beyond Presence /calls status=%s body=%s",
-                    call_resp.status_code,
-                    call_resp.text[:200],
+                    "Beyond Presence managed room/call failed status=%s body=%s",
+                    status_code,
+                    raw_body,
                 )
-                if call_resp.status_code in (402, 429):
+                if status_code == 402:
+                    # Free/Starter Beyond Presence accounts with remaining credits support bey.chat/{agent_id} embed
+                    return VideoSessionResponse(
+                        available=True,
+                        provider="beyond_presence_embed",
+                        room_name=f"bey-{agent_id[:8]}",
+                        avatar_id=avatar_id or agent_id,
+                        embed_url=f"https://bey.chat/{agent_id}",
+                        fallback_mode="text",
+                        message="Beyond Presence live avatar connected.",
+                    )
+                if status_code == 429:
                     return VideoSessionResponse(
                         available=False,
                         fallback_mode="text",
                         message=(
-                            f"Beyond Presence returned HTTP {call_resp.status_code} "
-                            "(account credits or free-tier minutes exhausted). "
+                            "Beyond Presence rate or concurrency limit reached (HTTP 429). "
                             "Running in Local Video & Voice mode."
                         ),
                     )
@@ -120,7 +197,7 @@ def _create_managed_beyond_presence_session(
                     available=False,
                     fallback_mode="text",
                     message=(
-                        f"Beyond Presence /calls returned HTTP {call_resp.status_code}. "
+                        f"Beyond Presence returned HTTP {status_code}. "
                         "Running in Local Video & Voice mode."
                     ),
                 )
@@ -151,7 +228,12 @@ def _create_managed_beyond_presence_session(
     )
 
 
-def create_video_session(session_id: str, consent_given: bool) -> VideoSessionResponse:
+def create_video_session(
+    session_id: str,
+    consent_given: bool,
+    target_role: str = "",
+    candidate_name: str = "",
+) -> VideoSessionResponse:
     """Initialise a Beyond Presence + LiveKit session, or return graceful text fallback."""
     if not consent_given:
         return VideoSessionResponse(
@@ -189,6 +271,8 @@ def create_video_session(session_id: str, consent_given: bool) -> VideoSessionRe
             base_url=base_url,
             avatar_id_hint=settings.BEYOND_PRESENCE_AVATAR_ID.strip(),
             session_id=session_id,
+            target_role=target_role,
+            candidate_name=candidate_name,
         )
 
     avatar_id = settings.BEYOND_PRESENCE_AVATAR_ID.strip()
