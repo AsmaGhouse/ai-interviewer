@@ -67,8 +67,16 @@
       alertBox.classList.remove("hidden");
     };
 
-    if (new URLSearchParams(window.location.search).get("reason") === "idle") {
-      showErr("You were automatically logged out after 10 minutes of inactivity.");
+    const idleReason = new URLSearchParams(window.location.search).get("reason");
+    const idleMessages = {
+      idle: "You were automatically logged out after 10 minutes of inactivity.",
+      demo_idle:
+        'Your demo session ended after 10 minutes of inactivity. Click "Try Demo" or log in to continue.',
+      guest_idle:
+        "Your session timed out after 10 minutes of inactivity. Please log in or try the demo to continue.",
+    };
+    if (idleReason && idleMessages[idleReason]) {
+      showErr(idleMessages[idleReason]);
     }
 
     document.getElementById("loginForm").addEventListener("submit", async (e) => {

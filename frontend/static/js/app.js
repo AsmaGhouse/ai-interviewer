@@ -25,6 +25,8 @@
     voiceMonitorStream: null,
     voiceMonitorInterval: null,
     voiceMonitorActive: false,
+    isAuthenticated: false,
+    isDemo: false,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -1121,7 +1123,17 @@
     } catch {
       // Ignore storage errors
     }
-    window.location.href = isIdleTimeout ? "/login?reason=idle" : "/login";
+    let redirectUrl = "/login";
+    if (isIdleTimeout) {
+      if (state.isAuthenticated) {
+        redirectUrl = "/login?reason=idle";
+      } else if (state.isDemo) {
+        redirectUrl = "/login?reason=demo_idle";
+      } else {
+        redirectUrl = "/login?reason=guest_idle";
+      }
+    }
+    window.location.href = redirectUrl;
   }
 
   function resetIdleTimer() {
@@ -1199,10 +1211,17 @@
   async function loadCurrentUser() {
     try {
       const resp = await fetch("/api/v1/auth/me");
-      if (!resp.ok) return;
+      if (!resp.ok) {
+        state.isAuthenticated = false;
+        state.isDemo = false;
+        return;
+      }
       const data = await resp.json();
-      const name = data?.user?.full_name;
-      if (name && !data.user.is_demo) {
+      const user = data?.user;
+      state.isDemo = Boolean(user?.is_demo);
+      state.isAuthenticated = Boolean(user && !user.is_demo);
+      const name = user?.full_name;
+      if (name && !user.is_demo) {
         const pill = $("userPill");
         pill.textContent = name;
         pill.classList.remove("hidden");
@@ -1212,7 +1231,8 @@
         }
       }
     } catch {
-      // Ignore if unauthenticated
+      state.isAuthenticated = false;
+      state.isDemo = false;
     }
   }
 
