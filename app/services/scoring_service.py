@@ -21,6 +21,7 @@ from app.schemas.evaluation import (
 )
 from app.schemas.interview import InterviewQuestion
 from app.schemas.resume import ResumeAnalysis
+from app.services.avatar_service import fetch_latest_beyond_presence_qa
 from app.services.groq_service import GroqService, groq_service
 
 _PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "answer_evaluation.txt"
@@ -69,7 +70,30 @@ def _evaluate_single_answer(
     )
     raw = llm.chat_json(system_prompt=system_prompt, user_prompt=user_prompt, temperature=0.1)
     raw["question_id"] = question.question_id
-    return QuestionEvaluation.model_validate(raw)
+
+    # Normalize if the LLM returned a 0-100 score instead of 0-10
+    raw_score = raw.get("score")
+    if isinstance(raw_score, (int, float)) and raw_score > 10.0:
+        raw["score"] = round(float(raw_score) / 10.0, 1)
+
+    ev = QuestionEvaluation.model_validate(raw)
+
+    # Derive question score from rubric dimensions if LLM left score at 0 despite non-zero dimensions
+    if ev.score == 0.0 and not ev.not_enough_evidence:
+        dim_vals = [
+            v
+            for v in (
+                ev.technical_correctness,
+                ev.role_relevance,
+                ev.problem_solving,
+                ev.communication_clarity,
+                ev.resume_alignment,
+            )
+            if v is not None and v > 0
+        ]
+        if dim_vals:
+            ev.score = round(min(10.0, (sum(dim_vals) / len(dim_vals)) / 10.0), 1)
+    return ev
 
 
 def _generate_sample_improvement(
@@ -155,6 +179,31 @@ def generate_scorecard(
     answers_by_qid: Dict[str, InterviewMessage] = {
         m.question_id: m for m in messages if m.speaker == "candidate"
     }
+
+    # For Beyond Presence video sessions, fetch the real conversation transcript if no local answers exist
+    if session.mode == "video" and not answers_by_qid:
+        bey_qa = fetch_latest_beyond_presence_qa()
+        if bey_qa:
+            plan = [
+                InterviewQuestion(
+                    question_id=f"q{idx}",
+                    question=q_text,
+                    category="technical",
+                    difficulty=session.difficulty or "intermediate",
+                    reason="Asked during live Beyond Presence video interview.",
+                )
+                for idx, (q_text, _) in enumerate(bey_qa, start=1)
+            ]
+            for idx, (_, a_text) in enumerate(bey_qa, start=1):
+                qid = f"q{idx}"
+                answers_by_qid[qid] = InterviewMessage(
+                    session_id=session.id,
+                    question_id=qid,
+                    speaker="candidate",
+                    message_text=a_text,
+                    sequence_number=idx,
+                    skipped=not bool(a_text.strip()),
+                )
 
     client = llm or groq_service
     evaluations: List[QuestionEvaluation] = []

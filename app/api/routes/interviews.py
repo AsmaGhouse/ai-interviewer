@@ -1,5 +1,7 @@
 """Interview execution, transcript, and video session routes."""
 
+import json
+
 from fastapi import APIRouter, Depends, File, UploadFile
 from sqlalchemy.orm import Session
 
@@ -111,11 +113,18 @@ def create_video_session_endpoint(
 ) -> VideoSessionResponse:
     """Initialise a Beyond Presence + LiveKit video session or return text fallback."""
     rate_limiter.check(f"video:{session.id}")
+    questions = []
+    if session.plan_json:
+        try:
+            questions = [q.get("question", "") for q in json.loads(session.plan_json) if q.get("question")]
+        except Exception:
+            questions = []
     return create_video_session(
         session_id=session.id,
         consent_given=payload.consent_given,
         target_role=session.target_role,
         candidate_name=session.candidate_name,
+        questions=questions,
     )
 
 

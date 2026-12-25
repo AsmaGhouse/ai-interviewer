@@ -5,6 +5,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -12,8 +13,9 @@ from fastapi.templating import Jinja2Templates
 from app.api.routes import auth, interviews, results, resumes, sessions
 from app.core.config import get_settings
 from app.core.logging import logger
-from app.models import init_db
+from app.models import SessionLocal, init_db
 from app.services.groq_service import GroqServiceError
+from app.services.interview_service import cleanup_expired_sessions
 from app.services.pdf_service import PDFValidationError
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -24,10 +26,19 @@ STATIC_DIR = FRONTEND_DIR / "static"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize database and private upload directory on startup."""
+    """Initialize database, run retention cleanup, and check production config."""
     settings = get_settings()
     _ = settings.upload_path
     init_db()
+    if settings.APP_ENV.lower() == "production" and settings.APP_SECRET_KEY == "change_me":
+        logger.warning("APP_SECRET_KEY is using the default placeholder in production mode")
+    db = SessionLocal()
+    try:
+        removed = cleanup_expired_sessions(db)
+        if removed:
+            logger.info("Cleaned up %d expired interview session(s)", removed)
+    finally:
+        db.close()
     logger.info("AI Interviewer started env=%s", settings.APP_ENV)
     yield
 
@@ -38,6 +49,25 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().allowed_origins_list,
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    """Attach standard security headers to all HTTP responses."""
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = 'camera=(self "https://bey.chat"), microphone=(self "https://bey.chat")'
+    return response
 
 # Mount only frontend static assets; NEVER mount uploads/
 if STATIC_DIR.exists():

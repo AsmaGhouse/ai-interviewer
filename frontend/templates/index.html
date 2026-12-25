@@ -6,30 +6,54 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AI Interviewer — Resume-Aware Mock Interview</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="/static/css/styles.css?v=10" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/theme.css?v=37" />
+  <link rel="stylesheet" href="/static/css/styles.css?v=37" />
 </head>
 
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
       <div class="brand">
-        <span class="brand-badge">AI</span>
+        <span class="brand-badge" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+            <line x1="12" x2="12" y1="19" y2="22"/>
+          </svg>
+        </span>
         <div>
           <h1>AI Interviewer</h1>
           <p class="subtitle">Resume-aware practice interviews &amp; rubric feedback</p>
         </div>
       </div>
       <div class="topbar-actions">
-        <a href="/" class="btn btn-ghost btn-sm">Home</a>
-        <span id="sessionBadge" class="session-badge hidden">Session active</span>
-        <button id="deleteSessionBtn" class="btn btn-ghost btn-sm hidden" type="button">
+        <a href="/" class="btn btn-ghost btn-header">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>
+          </svg>
+          Home
+        </a>
+        <span id="userPill" class="user-pill hidden"></span>
+        <button id="deleteSessionBtn" class="btn btn-ghost btn-header hidden" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+          </svg>
           Delete Session
+        </button>
+        <button id="logoutBtn" class="btn btn-outline-danger btn-header" type="button">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>
+          </svg>
+          Log Out
         </button>
       </div>
     </div>
   </header>
 
-  <main class="container">
+  <main id="appContainer" class="container">
     <!-- Stepper -->
     <nav class="stepper" aria-label="Interview progress">
       <div class="step active" data-step="1"><span>1</span> Details</div>
@@ -110,6 +134,13 @@
 
       <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Upload PDF resume">
         <input id="resumeFileInput" type="file" accept=".pdf,application/pdf" class="hidden" />
+        <div class="drop-icon" aria-hidden="true">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" x2="12" y1="3" y2="15"/>
+          </svg>
+        </div>
         <p class="drop-title">Drag &amp; drop your PDF here, or click to browse</p>
         <p class="muted">PDF only • Up to 5 MB • Scanned image-only PDFs are not supported in MVP</p>
       </div>
@@ -158,25 +189,40 @@
 
       <div class="mode-grid">
         <div class="mode-card">
-          <h3>Text Interview</h3>
-          <p class="muted">
-            Chat one question at a time with the AI interviewer. No camera or microphone required.
-          </p>
+          <div>
+            <div class="mode-icon" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+              </svg>
+            </div>
+            <h3>Text Interview</h3>
+            <p class="muted">
+              Chat one question at a time with the AI interviewer. No camera or microphone required.
+            </p>
+          </div>
           <button id="startTextBtn" class="btn btn-primary" type="button">
             Start Text Interview
           </button>
         </div>
 
         <div class="mode-card">
-          <h3>Video Avatar Interview</h3>
-          <p class="muted">
-            Speak with a live Beyond Presence avatar over LiveKit. Requires microphone/camera permission.
-          </p>
-          <label class="checkbox-label small-consent">
-            <input id="videoConsentCheckbox" type="checkbox" />
-            <span>I consent to microphone/camera access and transcript recording for scoring.</span>
-          </label>
-          <div id="deviceCheckStatus" class="muted small-text"></div>
+          <div>
+            <div class="mode-icon mode-icon-teal" aria-hidden="true">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="23 7 16 12 23 17 23 7"/>
+                <rect x="1" y="5" width="15" height="14" rx="2"/>
+              </svg>
+            </div>
+            <h3>Video Avatar Interview</h3>
+            <p class="muted">
+              Speak with a live Beyond Presence avatar. Requires microphone/camera permission.
+            </p>
+            <label class="checkbox-label small-consent">
+              <input id="videoConsentCheckbox" type="checkbox" />
+              <span>I consent to microphone/camera access and transcript recording for scoring.</span>
+            </label>
+            <div id="deviceCheckStatus" class="muted small-text"></div>
+          </div>
           <button id="startVideoBtn" class="btn btn-secondary" type="button">
             Check Devices &amp; Start Video
           </button>
@@ -192,6 +238,14 @@
           <p id="questionProgress" class="muted">Question 1 of 8</p>
         </div>
         <div class="interview-controls">
+          <span id="answerTimer" class="timer-pill hidden" aria-live="polite">02:00</span>
+          <button id="soundToggleBtn" class="btn btn-ghost btn-icon" type="button" aria-label="Toggle chat sound" title="Mute/Unmute chat sound">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+          </button>
           <button id="switchToTextBtn" class="btn btn-ghost btn-sm hidden" type="button">
             Switch to Text Mode
           </button>
@@ -202,20 +256,11 @@
       </div>
 
       <!-- Video Avatar Panel (shown only in video mode) -->
-      <div id="videoPanel" class="video-panel hidden">
-        <div id="videoStageGrid" class="video-stage-grid">
+      <div id="videoPanel" class="video-panel meet-stage hidden">
+        <div id="videoStageGrid" class="video-stage-grid single-stage">
           <div class="avatar-stage">
             <div id="avatarPlaceholder" class="avatar-placeholder">
-              <div id="localAvatarVisual" class="human-avatar-frame">
-                <img src="/static/img/interviewer.jpg" alt="AI Interviewer" class="human-avatar-img"
-                  onerror="this.style.display='none'" />
-                <div id="speakingBadge" class="speaking-badge hidden" aria-hidden="true">
-                  <span class="wave-bar"></span>
-                  <span class="wave-bar"></span>
-                  <span class="wave-bar"></span>
-                  <span>Speaking...</span>
-                </div>
-              </div>
+              <span class="pulse-dot"></span>
               <p id="videoStatusText" class="small-text">Connecting to Beyond Presence Avatar...</p>
             </div>
             <video id="avatarVideo" autoplay playsinline class="avatar-video hidden"></video>
@@ -227,19 +272,6 @@
             ></iframe>
             <audio id="avatarAudio" autoplay class="hidden"></audio>
           </div>
-          <div id="localStage" class="local-stage">
-            <video id="localVideo" autoplay muted playsinline class="local-preview hidden"></video>
-            <span id="localCamLabel" class="small-text muted">Your Camera</span>
-          </div>
-        </div>
-        <div class="voice-controls">
-          <button id="micToggleBtn" class="btn btn-secondary btn-sm" type="button">
-            Start Speaking (Mic)
-          </button>
-          <button id="replayAudioBtn" class="btn btn-ghost btn-sm" type="button">
-            Replay Question Voice
-          </button>
-          <span id="micStatus" class="muted small-text">Microphone idle</span>
         </div>
       </div>
 
@@ -263,30 +295,31 @@
 
     <!-- Step 6: Scorecard -->
     <section id="step6" class="card hidden">
-      <div class="scorecard-header">
+      <div class="scorecard-hero">
         <div>
-          <h2>Step 6 — Interview Scorecard</h2>
+          <span class="scorecard-eyebrow">Practice Performance Report</span>
+          <h2>Interview Scorecard</h2>
           <p id="scorecardMeta" class="muted"></p>
         </div>
         <div class="overall-badge">
           <span class="overall-label">Practice Score</span>
           <strong id="overallScoreValue">--</strong>
-          <span>/ 100</span>
+          <span>out of 100</span>
         </div>
       </div>
 
       <div id="scorecardDisclaimer" class="alert alert-info"></div>
 
-      <h3>Rubric Breakdown</h3>
+      <h3 class="section-title">Rubric Breakdown</h3>
       <div id="dimensionsGrid" class="dimensions-grid"></div>
 
       <div class="two-col">
-        <div class="subcard">
-          <h3>Strengths</h3>
+        <div class="subcard subcard-strengths">
+          <h3>Key Strengths</h3>
           <ul id="strengthsList"></ul>
         </div>
-        <div class="subcard">
-          <h3>Improvement Areas</h3>
+        <div class="subcard subcard-improve">
+          <h3>Areas to Improve</h3>
           <ul id="improvementsList"></ul>
         </div>
       </div>
@@ -296,14 +329,14 @@
         <div id="topicsTags" class="tags"></div>
       </div>
 
-      <div id="sampleImprovementBox" class="subcard hidden">
+      <div id="sampleImprovementBox" class="subcard subcard-sample hidden">
         <h3>Sample Answer Improvement <span class="badge-sample">Illustrative Example</span></h3>
         <p id="sampleQuestionText" class="muted"></p>
         <blockquote id="sampleAnswerText"></blockquote>
         <p id="sampleWhyText" class="small-text muted"></p>
       </div>
 
-      <h3>Question-by-Question Feedback</h3>
+      <h3 class="section-title">Question-by-Question Feedback</h3>
       <div id="questionFeedbackList" class="feedback-list"></div>
 
       <div class="actions">
@@ -318,10 +351,29 @@
       <div class="spinner"></div>
       <p id="loadingText">Processing...</p>
     </div>
+
+    <!-- Center-Aligned Confirmation Modal -->
+    <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <div class="modal-card">
+        <div class="modal-icon" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"/>
+            <line x1="12" x2="12" y1="8" y2="12"/>
+            <line x1="12" x2="12.01" y1="16" y2="16"/>
+          </svg>
+        </div>
+        <h3 id="modalTitle">Confirm Action</h3>
+        <p id="modalMessage" class="muted"></p>
+        <div class="modal-actions">
+          <button id="modalCancelBtn" class="btn btn-ghost" type="button">Cancel</button>
+          <button id="modalConfirmBtn" class="btn btn-primary" type="button">Confirm</button>
+        </div>
+      </div>
+    </div>
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
-  <script src="/static/js/app.js?v=10"></script>
+  <script src="/static/js/app.js?v=37"></script>
 </body>
 
 </html>

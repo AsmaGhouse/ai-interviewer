@@ -17,6 +17,14 @@
     livekitRoom: null,
     remoteAvatarActive: false,
     lastSpokenText: "",
+    soundMuted: false,
+    audioCtx: null,
+    answerTimerId: null,
+    answerSecondsLeft: 120,
+    videoIdleTimerId: null,
+    voiceMonitorStream: null,
+    voiceMonitorInterval: null,
+    voiceMonitorActive: false,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -46,8 +54,11 @@
         pill.classList.toggle("done", i < stepNum);
       }
     }
+    const container = $("appContainer");
+    if (container) {
+      container.classList.toggle("wide-video", stepNum === 5 && state.mode === "video");
+    }
     const hasSession = Boolean(state.sessionId && state.sessionToken);
-    $("sessionBadge").classList.toggle("hidden", !hasSession);
     $("deleteSessionBtn").classList.toggle("hidden", !hasSession);
   }
 
@@ -125,6 +136,7 @@
       saveSession(data.session_id, data.session_token);
       goToStep(2);
     } catch (err) {
+      hideTypingIndicator();
       showAlert(err.message);
     } finally {
       setLoading(false);
@@ -186,6 +198,7 @@
         showAlert(data.truncation_notice, true);
       }
     } catch (err) {
+      hideTypingIndicator();
       showAlert(err.message);
     } finally {
       setLoading(false);
@@ -208,6 +221,7 @@
       renderResumeProfile(profile.analysis, session.target_role);
       goToStep(3);
     } catch (err) {
+      hideTypingIndicator();
       showAlert(err.message);
     } finally {
       setLoading(false);
@@ -303,6 +317,7 @@
       });
       showAlert("Target role updated.", true);
     } catch (err) {
+      hideTypingIndicator();
       showAlert(err.message);
     } finally {
       setLoading(false);
@@ -327,57 +342,43 @@
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
         stopLocalMedia();
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true });
-        state.localStream = stream;
-        const localVideo = $("localVideo");
-        localVideo.srcObject = stream;
-        localVideo.classList.remove("hidden");
+        // Release immediately so Beyond Presence iframe has unblocked access
+        stream.getTracks().forEach((t) => t.stop());
         $("deviceCheckStatus").textContent = "Devices ready.";
       }
-    } catch {
+    } catch (err) {
       $("deviceCheckStatus").textContent = "Camera/microphone permission denied.";
       showAlert("Camera/microphone permission was denied. You can enable it in your browser or use Text Interview mode.");
       return;
     }
 
     try {
-      setLoading(true, "Initialising Beyond Presence video session...");
-      const videoInfo = await apiFetch(`/sessions/${state.sessionId}/video/session`, {
-        method: "POST",
-        body: JSON.stringify({ consent_given: true }),
-      });
-      if (!videoInfo.available) {
-        $("videoStatusText").textContent =
-          videoInfo.message || "Local Video & Voice Mode active.";
-        await beginInterview("video", false);
-        return;
-      }
-      await connectLiveKitAvatar(videoInfo);
+      setLoading(true, "Connecting to Beyond Presence live interviewer...");
       await beginInterview("video", false);
     } catch (err) {
-      $("videoStatusText").textContent = "Local Video & Voice Mode (cloud avatar unavailable).";
-      showAlert(`${err.message} Continuing in local Video & Voice mode.`, true);
-      await beginInterview("video", true);
+      showAlert(err.message);
     } finally {
       setLoading(false);
     }
   });
 
+  async function initBeyondPresenceConnection() {
+    const videoInfo = await apiFetch(`/sessions/${state.sessionId}/video/session`, {
+      method: "POST",
+      body: JSON.stringify({ consent_given: true }),
+    });
+    if (!videoInfo.available) {
+      throw new Error(videoInfo.message || "Beyond Presence avatar is currently unavailable.");
+    }
+    await connectLiveKitAvatar(videoInfo);
+  }
+
   async function connectLiveKitAvatar(videoInfo) {
     if (videoInfo.embed_url) {
-      // Stop duplicate local camera preview since bey.chat already shows self-view
       if (state.localStream) {
-        state.localStream.getVideoTracks().forEach((t) => t.stop());
+        state.localStream.getTracks().forEach((t) => t.stop());
+        state.localStream = null;
       }
-      const localVideo = $("localVideo");
-      if (localVideo) {
-        localVideo.srcObject = null;
-        localVideo.classList.add("hidden");
-      }
-      const localStage = $("localStage");
-      if (localStage) localStage.classList.add("hidden");
-      const grid = $("videoStageGrid");
-      if (grid) grid.classList.add("single-stage");
-
       const frame = $("avatarEmbedFrame");
       frame.src = videoInfo.embed_url;
       frame.classList.remove("hidden");
@@ -405,9 +406,8 @@
       });
       await room.connect(videoInfo.livekit_url, videoInfo.livekit_token);
       state.livekitRoom = room;
-      $("videoStatusText").textContent = `Connected to Beyond Presence Avatar (${videoInfo.room_name})`;
     } catch {
-      $("videoStatusText").textContent = "Could not connect to LiveKit room; using Local Video & Voice Mode.";
+      $("videoStatusText").textContent = "Could not connect to LiveKit room.";
     }
   }
 
@@ -431,84 +431,170 @@
       avatarFrame.src = "about:blank";
       avatarFrame.classList.add("hidden");
     }
-    const localStage = $("localStage");
-    if (localStage) localStage.classList.remove("hidden");
-    const grid = $("videoStageGrid");
-    if (grid) grid.classList.remove("single-stage");
-    const videoPanel = $("videoPanel");
-    if (videoPanel && state.mode !== "video") {
-      videoPanel.classList.add("hidden");
-    }
-    const avatarPlaceholder = $("avatarPlaceholder");
-    if (avatarPlaceholder) {
-      avatarPlaceholder.classList.remove("hidden");
-    }
     if (state.localStream) {
       state.localStream.getTracks().forEach((t) => t.stop());
       state.localStream = null;
     }
-    const localVideo = $("localVideo");
-    if (localVideo) {
-      localVideo.srcObject = null;
-      localVideo.classList.add("hidden");
-    }
-    if ("speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
-    const avatarCircle = $("localAvatarVisual");
-    if (avatarCircle) avatarCircle.classList.remove("speaking");
-    const badge = $("speakingBadge");
-    if (badge) badge.classList.add("hidden");
+    stopVoiceActivityMonitor();
+    stopVideoIdleTimer();
+    stopAnswerTimer();
   }
 
-  function pickNaturalVoice() {
-    if (!("speechSynthesis" in window)) return null;
-    const voices = window.speechSynthesis.getVoices() || [];
-    if (!voices.length) return null;
-    const preferredNames = [
-      "Microsoft Guy Online",
-      "Microsoft Andrew",
-      "Microsoft Brian",
-      "Google UK English Male",
-      "Google US English",
-      "Microsoft Mark",
-      "Microsoft David",
-    ];
-    for (const name of preferredNames) {
-      const match = voices.find((v) => v.name.includes(name));
-      if (match) return match;
+  const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function setChatInputEnabled(enabled) {
+    const input = $("answerInput");
+    const submitBtn = $("submitAnswerBtn");
+    const skipBtn = $("skipQuestionBtn");
+    if (input) input.disabled = !enabled;
+    if (submitBtn) submitBtn.disabled = !enabled;
+    if (skipBtn) skipBtn.disabled = !enabled;
+  }
+
+  const ANSWER_TIMEOUT_SECONDS = 120;
+
+  function formatTimer(seconds) {
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+  }
+
+  function stopAnswerTimer() {
+    if (state.answerTimerId) {
+      clearInterval(state.answerTimerId);
+      clearTimeout(state.answerTimerId);
+      state.answerTimerId = null;
     }
-    return voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("en")) || voices[0];
+    const pill = $("answerTimer");
+    if (pill) {
+      pill.classList.add("hidden");
+      pill.classList.remove("warning", "danger");
+    }
   }
 
-  function speakText(text) {
-    if (state.mode !== "video" || state.remoteAvatarActive || !("speechSynthesis" in window) || !text) return;
-    state.lastSpokenText = text;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    const voice = pickNaturalVoice();
-    if (voice) utter.voice = voice;
-    utter.lang = "en-US";
-    utter.rate = 0.98;
-    utter.pitch = 1.0;
+  const VIDEO_IDLE_MS = 60 * 1000;
 
-    const avatarFrame = $("localAvatarVisual");
-    const badge = $("speakingBadge");
-    utter.onstart = () => {
-      if (avatarFrame) avatarFrame.classList.add("speaking");
-      if (badge) badge.classList.remove("hidden");
-    };
-    const stopAnim = () => {
-      if (avatarFrame) avatarFrame.classList.remove("speaking");
-      if (badge) badge.classList.add("hidden");
-    };
-    utter.onend = stopAnim;
-    utter.onerror = stopAnim;
-    window.speechSynthesis.speak(utter);
+  function stopVideoIdleTimer() {
+    if (state.videoIdleTimerId) {
+      clearTimeout(state.videoIdleTimerId);
+      state.videoIdleTimerId = null;
+    }
   }
 
-  if ("speechSynthesis" in window) {
-    window.speechSynthesis.onvoiceschanged = () => pickNaturalVoice();
+  function resetVideoIdleTimer() {
+    if (state.mode !== "video" || !state.voiceMonitorActive) return;
+    stopVideoIdleTimer();
+    state.videoIdleTimerId = setTimeout(() => {
+      if (state.mode === "video" && state.voiceMonitorActive) {
+        endVideoInterviewOnIdle();
+      }
+    }, VIDEO_IDLE_MS);
+  }
+
+  function stopVoiceActivityMonitor() {
+    state.voiceMonitorActive = false;
+    if (state.voiceMonitorInterval) {
+      clearInterval(state.voiceMonitorInterval);
+      state.voiceMonitorInterval = null;
+    }
+    if (state.voiceMonitorStream) {
+      state.voiceMonitorStream.getTracks().forEach((t) => t.stop());
+      state.voiceMonitorStream = null;
+    }
+  }
+
+  async function startVoiceActivityMonitor() {
+    stopVoiceActivityMonitor();
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const ctx = state.audioCtx || new AudioCtx();
+      state.audioCtx = ctx;
+      if (ctx.state === "suspended") await ctx.resume();
+
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      state.voiceMonitorStream = stream;
+      state.voiceMonitorActive = true;
+      resetVideoIdleTimer();
+
+      state.voiceMonitorInterval = setInterval(() => {
+        if (state.mode !== "video" || !state.voiceMonitorActive) return;
+        analyser.getByteTimeDomainData(data);
+        let sumSq = 0;
+        for (let i = 0; i < data.length; i++) {
+          const norm = (data[i] - 128) / 128;
+          sumSq += norm * norm;
+        }
+        const rms = Math.sqrt(sumSq / data.length);
+        // Any voice above background noise resets the 1-minute silence timer & account idle timer
+        if (rms > 0.015) {
+          resetVideoIdleTimer();
+          resetIdleTimer();
+        }
+      }, 250);
+    } catch {
+      // If browser blocks concurrent mic read, do not blindly end the active call
+      state.voiceMonitorActive = false;
+    }
+  }
+
+  async function endVideoInterviewOnIdle() {
+    stopLocalMedia();
+    try {
+      await apiFetch(`/sessions/${state.sessionId}/interview/end`, { method: "POST" });
+    } catch {
+      // Ignore if already completed
+    }
+    const restart = await showConfirmModal({
+      title: "Video Interview Ended",
+      message: "No voice was received for 1 minute. Would you like to restart the Beyond Presence video interview or view your scorecard?",
+      confirmText: "Restart Video Interview",
+      cancelText: "View Scorecard",
+      danger: false,
+    });
+    if (restart) {
+      await beginInterview("video", false);
+    } else {
+      await generateAndShowScorecard();
+    }
+  }
+
+  function startAnswerTimer() {
+    stopAnswerTimer();
+    const pill = $("answerTimer");
+    if (state.mode === "video") {
+      if (pill) pill.classList.add("hidden");
+      resetVideoIdleTimer();
+      return;
+    }
+
+    state.answerSecondsLeft = ANSWER_TIMEOUT_SECONDS;
+    if (!pill) return;
+    pill.textContent = `Time: ${formatTimer(state.answerSecondsLeft)}`;
+    pill.classList.remove("hidden", "warning", "danger");
+
+    state.answerTimerId = setInterval(() => {
+      state.answerSecondsLeft -= 1;
+      if (state.answerSecondsLeft <= 0) {
+        stopAnswerTimer();
+        sendAnswer(true, true);
+        return;
+      }
+      pill.textContent = `Time: ${formatTimer(state.answerSecondsLeft)}`;
+      if (state.answerSecondsLeft <= 15) {
+        pill.classList.remove("warning");
+        pill.classList.add("danger");
+      } else if (state.answerSecondsLeft <= 30) {
+        pill.classList.add("warning");
+      }
+    }, 1000);
   }
 
   // Step 5: Interview Execution
@@ -516,24 +602,62 @@
     if (!preserveAlert) clearAlert();
     state.mode = mode;
     try {
-      setLoading(true, "Generating your personalised interview plan...");
+      setLoading(
+        true,
+        mode === "video"
+          ? "Preparing your personalised questions & connecting Beyond Presence..."
+          : "Generating your personalised interview plan..."
+      );
+
       const data = await apiFetch(`/sessions/${state.sessionId}/interview/start`, {
         method: "POST",
         body: JSON.stringify({ mode, consent_given: true }),
       });
+
+      if (mode === "video") {
+        await initBeyondPresenceConnection();
+      }
+      setLoading(false);
+
       state.currentQuestionId = data.current_question.question_id;
       state.questionNumber = data.question_number;
       state.totalQuestions = data.total_questions;
 
       $("chatLog").innerHTML = "";
-      appendMessage("interviewer", data.intro_message);
-      appendMessage("interviewer", data.current_question.question);
       updateInterviewHeader();
       goToStep(5);
+
       if (mode === "video") {
-        speakText(`${data.intro_message} Here is your first question: ${data.current_question.question}`);
+        startVoiceActivityMonitor();
+        return;
       }
+
+      setChatInputEnabled(false);
+
+      // 1. Wait 2s, then introduce interviewer
+      showTypingIndicator();
+      await delay(2000);
+      hideTypingIndicator();
+      appendMessage("interviewer", data.intro_message);
+
+      // 2. Ask/acknowledge candidate background before showing first question
+      showTypingIndicator();
+      await delay(1500);
+      hideTypingIndicator();
+      const warmPrompt = "I've reviewed your resume and tailored this session to your experience. Whenever you're ready, here is your first question:";
+      appendMessage("interviewer", warmPrompt);
+
+      // 3. Show first question
+      showTypingIndicator();
+      await delay(1500);
+      hideTypingIndicator();
+      appendMessage("interviewer", data.current_question.question);
+      setChatInputEnabled(true);
+      startAnswerTimer();
+      $("answerInput").focus();
     } catch (err) {
+      hideTypingIndicator();
+      setChatInputEnabled(true);
       showAlert(err.message);
     } finally {
       setLoading(false);
@@ -545,29 +669,140 @@
     $("interviewModeTitle").textContent = isVideo ? "Live Avatar Interview" : "Text Interview";
     $("videoPanel").classList.toggle("hidden", !isVideo);
     $("switchToTextBtn").classList.toggle("hidden", !isVideo);
-    $("questionProgress").textContent = `Question ${state.questionNumber} of ${state.totalQuestions}`;
+    $("soundToggleBtn").classList.toggle("hidden", isVideo);
+    $("chatLog").classList.toggle("hidden", isVideo);
+    $("answerForm").classList.toggle("hidden", isVideo);
+    $("questionProgress").textContent = isVideo
+      ? "Live Beyond Presence Session"
+      : `Question ${state.questionNumber} of ${state.totalQuestions}`;
+    const container = $("appContainer");
+    if (container) {
+      container.classList.toggle("wide-video", isVideo);
+    }
   }
 
-  function appendMessage(speaker, text) {
+  function playChatSound(speaker) {
+    if (state.soundMuted) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    try {
+      if (!state.audioCtx) {
+        state.audioCtx = new AudioCtx();
+      }
+      if (state.audioCtx.state === "suspended") {
+        state.audioCtx.resume();
+      }
+      const ctx = state.audioCtx;
+      const now = ctx.currentTime;
+
+      if (speaker === "candidate") {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(780, now + 0.08);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.11);
+      } else {
+        // Gentle two-note incoming chime
+        [659.25, 880].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const start = now + idx * 0.075;
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(0.08, start);
+          gain.gain.exponentialRampToValueAtTime(0.001, start + 0.14);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(start);
+          osc.stop(start + 0.15);
+        });
+      }
+    } catch {
+      // Ignore audio context errors if blocked by browser autoplay policy
+    }
+  }
+
+  function appendMessage(speaker, text, timestamp = null, playSound = true) {
     const log = $("chatLog");
+    const row = document.createElement("div");
+    row.className = `chat-row ${speaker}`;
+
+    if (speaker === "interviewer") {
+      const av = document.createElement("div");
+      av.className = "chat-avatar";
+      av.textContent = "AI";
+      row.appendChild(av);
+    }
+
+    const wrap = document.createElement("div");
+    wrap.className = "chat-bubble-wrap";
+
     const box = document.createElement("div");
-    box.className = `chat-msg ${speaker}`;
-    const label = document.createElement("span");
-    label.className = "chat-speaker";
-    label.textContent = speaker === "interviewer" ? "AI Interviewer" : "You";
-    const body = document.createElement("div");
-    body.textContent = text;
-    box.appendChild(label);
-    box.appendChild(body);
-    log.appendChild(box);
+    box.className = "chat-msg";
+    box.textContent = text;
+
+    const meta = document.createElement("div");
+    meta.className = "chat-meta";
+    const dt = timestamp ? new Date(timestamp) : new Date();
+    const timeStr = dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    meta.textContent = speaker === "candidate" ? `${timeStr} • Seen` : `AI Interviewer • ${timeStr}`;
+
+    wrap.appendChild(box);
+    wrap.appendChild(meta);
+    row.appendChild(wrap);
+    log.appendChild(row);
+    log.scrollTop = log.scrollHeight;
+    if (playSound) {
+      playChatSound(speaker);
+    }
+  }
+
+  function showTypingIndicator() {
+    hideTypingIndicator();
+    const log = $("chatLog");
+    const row = document.createElement("div");
+    row.id = "typingIndicator";
+    row.className = "chat-row interviewer";
+    row.innerHTML = `
+      <div class="chat-avatar">AI</div>
+      <div class="chat-bubble-wrap">
+        <div class="chat-msg">
+          <div class="typing-dots"><span></span><span></span><span></span></div>
+        </div>
+      </div>
+    `;
+    log.appendChild(row);
     log.scrollTop = log.scrollHeight;
   }
 
-  // Tear down Beyond Presence embed if the call inside the iframe ends
+  function hideTypingIndicator() {
+    const el = $("typingIndicator");
+    if (el) el.remove();
+  }
+
+  // Tear down Beyond Presence embed only on explicit call-ended events
   window.addEventListener("message", (event) => {
     if (!event.origin || !event.origin.includes("bey.chat")) return;
-    const payload = typeof event.data === "string" ? event.data.toLowerCase() : JSON.stringify(event.data || {}).toLowerCase();
-    if (payload.includes("end") || payload.includes("hangup") || payload.includes("disconnect") || payload.includes("leave")) {
+    const rawType =
+      typeof event.data === "string"
+        ? event.data
+        : event.data && (event.data.type || event.data.event || event.data.status || "");
+    const evtName = String(rawType || "").trim().toLowerCase();
+    const endedEvents = new Set([
+      "call_ended",
+      "call-ended",
+      "meeting_ended",
+      "meeting-ended",
+      "hangup",
+      "disconnected",
+    ]);
+    if (endedEvents.has(evtName)) {
       const avatarFrame = $("avatarEmbedFrame");
       if (avatarFrame) {
         avatarFrame.src = "about:blank";
@@ -575,15 +810,21 @@
       }
       const placeholder = $("avatarPlaceholder");
       if (placeholder) placeholder.classList.remove("hidden");
-      $("videoStatusText").textContent = "Avatar call ended. Continue with voice/text below or click End Interview.";
+      $("videoStatusText").textContent = "Avatar call ended. Click End Interview to view your scorecard.";
       state.remoteAvatarActive = false;
     }
   });
 
-  $("replayAudioBtn").addEventListener("click", () => {
-    if (state.lastSpokenText) {
-      speakText(state.lastSpokenText);
-    }
+  const SOUND_ON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
+  const SOUND_OFF_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" x2="17" y1="9" y2="15"/><line x1="17" x2="23" y1="9" y2="15"/></svg>`;
+
+  $("soundToggleBtn").addEventListener("click", () => {
+    state.soundMuted = !state.soundMuted;
+    $("soundToggleBtn").innerHTML = state.soundMuted ? SOUND_OFF_SVG : SOUND_ON_SVG;
+    $("soundToggleBtn").setAttribute(
+      "aria-label",
+      state.soundMuted ? "Unmute chat sound" : "Mute chat sound"
+    );
   });
 
   $("switchToTextBtn").addEventListener("click", () => {
@@ -593,98 +834,7 @@
     showAlert("Switched to Text Interview mode. Your transcript is preserved.", true);
   });
 
-  // Voice Recording + Groq Whisper Speech-to-Text for Video Mode
-  $("micToggleBtn").addEventListener("click", async () => {
-    clearAlert();
-
-    // Stop active recording and transcribe + submit
-    if (state.isListening && state.mediaRecorder) {
-      state.mediaRecorder.stop();
-      return;
-    }
-
-    if (typeof MediaRecorder === "undefined") {
-      showAlert("Audio recording is not supported in this browser. Please type your answer below.", true);
-      return;
-    }
-
-    try {
-      let audioStream = state.localStream;
-      if (!audioStream || !audioStream.getAudioTracks().length) {
-        audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      }
-      const audioOnlyStream = new MediaStream(audioStream.getAudioTracks());
-      const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "";
-      const recorder = mimeType
-        ? new MediaRecorder(audioOnlyStream, { mimeType })
-        : new MediaRecorder(audioOnlyStream);
-
-      state.audioChunks = [];
-      state.mediaRecorder = recorder;
-
-      recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) {
-          state.audioChunks.push(event.data);
-        }
-      };
-
-      recorder.onstart = () => {
-        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
-        state.isListening = true;
-        $("micToggleBtn").textContent = "Stop & Send Answer";
-        $("micToggleBtn").classList.remove("btn-secondary");
-        $("micToggleBtn").classList.add("btn-danger");
-        $("micStatus").textContent = "Listening... speak your answer, then click Stop & Send Answer.";
-      };
-
-      recorder.onstop = async () => {
-        state.isListening = false;
-        $("micToggleBtn").textContent = "Start Speaking (Mic)";
-        $("micToggleBtn").classList.remove("btn-danger");
-        $("micToggleBtn").classList.add("btn-secondary");
-
-        const blob = new Blob(state.audioChunks, { type: recorder.mimeType || "audio/webm" });
-        state.audioChunks = [];
-        if (blob.size < 100) {
-          $("micStatus").textContent = "No audio captured. Try speaking again.";
-          return;
-        }
-
-        try {
-          $("micStatus").textContent = "Transcribing your voice...";
-          setLoading(true, "Transcribing your voice answer...");
-          const formData = new FormData();
-          formData.append("file", blob, "answer.webm");
-          const res = await apiFetch(`/sessions/${state.sessionId}/interview/transcribe`, {
-            method: "POST",
-            body: formData,
-          });
-          const transcript = (res.text || "").trim();
-          if (!transcript) {
-            $("micStatus").textContent = "Could not hear speech clearly. Please try again or type below.";
-            return;
-          }
-          const existing = $("answerInput").value.trim();
-          $("answerInput").value = existing ? `${existing} ${transcript}` : transcript;
-          $("micStatus").textContent = "Transcribed! Submitting answer...";
-          await sendAnswer(false);
-          $("micStatus").textContent = "Microphone idle";
-        } catch (err) {
-          $("micStatus").textContent = "Voice transcription failed; you can type below.";
-          showAlert(err.message);
-        } finally {
-          setLoading(false);
-        }
-      };
-
-      recorder.start();
-    } catch {
-      $("micStatus").textContent = "Microphone access denied.";
-      showAlert("Could not access your microphone. Please allow microphone permission or type below.");
-    }
-  });
-
-  async function sendAnswer(skipped = false) {
+  async function sendAnswer(skipped = false, timedOut = false) {
     clearAlert();
     const answerText = $("answerInput").value.trim();
     if (!skipped && !answerText) {
@@ -692,8 +842,18 @@
       return;
     }
 
+    stopAnswerTimer();
+    const submittedAt = Date.now();
+    if (timedOut) {
+      appendMessage("candidate", "No answer submitted within 2 minutes — question skipped.");
+    } else {
+      appendMessage("candidate", skipped ? "Skipped this question." : answerText);
+    }
+    $("answerInput").value = "";
+    setChatInputEnabled(false);
+
     try {
-      setLoading(true, skipped ? "Recording skip..." : "Submitting answer...");
+      showTypingIndicator();
       const res = await apiFetch(`/sessions/${state.sessionId}/interview/answer`, {
         method: "POST",
         body: JSON.stringify({
@@ -703,8 +863,22 @@
         }),
       });
 
-      appendMessage("candidate", skipped ? "[Skipped by candidate]" : answerText);
-      $("answerInput").value = "";
+      const elapsed = Date.now() - submittedAt;
+      if (elapsed < 1000) {
+        await delay(1000 - elapsed);
+      }
+      hideTypingIndicator();
+
+      if (timedOut) {
+        appendMessage(
+          "interviewer",
+          "No worries — 2 minutes passed, so I skipped that question. Suggestion: Try outlining your core idea first, then add one concrete example from your project."
+        );
+        showAlert(
+          "Question auto-skipped after 2 minutes. Tip: Even a brief 2–3 sentence answer helps you earn partial rubric points.",
+          true
+        );
+      }
 
       if (res.is_complete) {
         stopLocalMedia();
@@ -718,14 +892,15 @@
         state.totalQuestions = res.total_questions;
         appendMessage("interviewer", res.next_question.question);
         updateInterviewHeader();
-        if (state.mode === "video") {
-          speakText(res.next_question.question);
-        }
+        startAnswerTimer();
       }
     } catch (err) {
+      hideTypingIndicator();
       showAlert(err.message);
+      startAnswerTimer();
     } finally {
-      setLoading(false);
+      setChatInputEnabled(true);
+      $("answerInput").focus();
     }
   }
 
@@ -736,7 +911,49 @@
 
   $("skipQuestionBtn").addEventListener("click", () => sendAnswer(true));
 
+  function showConfirmModal({ title, message, confirmText = "Confirm", cancelText = "Cancel", danger = false }) {
+    return new Promise((resolve) => {
+      const modal = $("confirmModal");
+      const titleEl = $("modalTitle");
+      const msgEl = $("modalMessage");
+      const cancelBtn = $("modalCancelBtn");
+      const confirmBtn = $("modalConfirmBtn");
+
+      titleEl.textContent = title;
+      msgEl.textContent = message;
+      cancelBtn.textContent = cancelText;
+      confirmBtn.textContent = confirmText;
+      confirmBtn.className = danger ? "btn btn-danger" : "btn btn-primary";
+      modal.classList.remove("hidden");
+
+      const cleanup = (result) => {
+        modal.classList.add("hidden");
+        cancelBtn.removeEventListener("click", onCancel);
+        confirmBtn.removeEventListener("click", onConfirm);
+        modal.removeEventListener("click", onBackdrop);
+        resolve(result);
+      };
+      const onCancel = () => cleanup(false);
+      const onConfirm = () => cleanup(true);
+      const onBackdrop = (e) => {
+        if (e.target === modal) cleanup(false);
+      };
+
+      cancelBtn.addEventListener("click", onCancel);
+      confirmBtn.addEventListener("click", onConfirm);
+      modal.addEventListener("click", onBackdrop);
+    });
+  }
+
   $("endInterviewBtn").addEventListener("click", async () => {
+    const confirmed = await showConfirmModal({
+      title: "End Interview Session?",
+      message: "Your answered questions will be saved and evaluated immediately to generate your scorecard.",
+      confirmText: "End & Score",
+      danger: true,
+    });
+    if (!confirmed) return;
+
     clearAlert();
     stopLocalMedia();
     try {
@@ -773,13 +990,20 @@
     dimGrid.innerHTML = "";
     sc.dimensions.forEach((d) => {
       const box = document.createElement("div");
-      box.className = "subcard";
-      const scoreText = d.not_enough_evidence || d.score === null ? "Not enough evidence" : `${d.score} / 100`;
+      box.className = "dim-card";
+      const hasScore = !d.not_enough_evidence && d.score !== null;
+      const pct = hasScore ? Math.max(0, Math.min(100, Number(d.score))) : 0;
+      const scoreText = hasScore ? `${d.score} / 100` : "Not enough evidence";
       box.innerHTML = `
-        <h4>${d.dimension} (${d.weight}%)</h4>
-        <p><strong>${scoreText}</strong></p>
+        <div class="dim-top">
+          <h4></h4>
+          <span class="dim-weight">${d.weight}%</span>
+        </div>
+        <div class="dim-score-val">${scoreText}</div>
+        <div class="dim-bar-track"><div class="dim-bar-fill" style="width: ${pct}%"></div></div>
         <p class="small-text muted"></p>
       `;
+      box.querySelector("h4").textContent = d.dimension;
       box.querySelector(".muted").textContent = d.explanation;
       dimGrid.appendChild(box);
     });
@@ -819,9 +1043,14 @@
     fbList.innerHTML = "";
     sc.question_feedback.forEach((qf) => {
       const item = document.createElement("div");
-      item.className = "subcard";
+      item.className = "qf-card";
+      const pillClass = qf.skipped ? "qf-score-pill skipped" : "qf-score-pill";
+      const pillText = qf.skipped ? "Skipped / Unanswered" : `${qf.score} / ${qf.max_score}`;
       item.innerHTML = `
-        <h4>${qf.question_id.toUpperCase()} — ${qf.skipped ? "Skipped/Unanswered" : `${qf.score} / ${qf.max_score}`}</h4>
+        <div class="qf-head">
+          <h4>${qf.question_id.toUpperCase()}</h4>
+          <span class="${pillClass}">${pillText}</span>
+        </div>
         <p class="q-text"></p>
         <p class="small-text muted a-text"></p>
         <p class="small-text f-text"></p>
@@ -837,6 +1066,14 @@
 
   $("deleteSessionBtn").addEventListener("click", async () => {
     if (!state.sessionId) return;
+    const confirmed = await showConfirmModal({
+      title: "Delete Current Session?",
+      message: "This will permanently remove your resume, transcript, and scorecard for this session.",
+      confirmText: "Delete Session",
+      danger: true,
+    });
+    if (!confirmed) return;
+
     try {
       await apiFetch(`/sessions/${state.sessionId}`, { method: "DELETE" });
     } catch {
@@ -845,6 +1082,66 @@
     clearSessionStorage();
     location.reload();
   });
+
+  $("logoutBtn").addEventListener("click", async () => {
+    const confirmed = await showConfirmModal({
+      title: "Log Out of AI Interviewer?",
+      message: "For your privacy, logging out will clear your current session details and return you to the login screen.",
+      confirmText: "Log Out",
+      danger: true,
+    });
+    if (!confirmed) return;
+    await performSecureLogout(false);
+  });
+
+  const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+  let idleTimerId = null;
+
+  async function performSecureLogout(isIdleTimeout = false) {
+    if (idleTimerId) {
+      clearTimeout(idleTimerId);
+      idleTimerId = null;
+    }
+    stopLocalMedia();
+    if (state.sessionId && state.sessionToken) {
+      try {
+        await apiFetch(`/sessions/${state.sessionId}`, { method: "DELETE" });
+      } catch {
+        // Ignore if session already removed
+      }
+    }
+    try {
+      await fetch("/api/v1/auth/logout", { method: "POST" });
+    } catch {
+      // Ignore network errors on logout
+    }
+    clearSessionStorage();
+    try {
+      localStorage.clear();
+    } catch {
+      // Ignore storage errors
+    }
+    window.location.href = isIdleTimeout ? "/login?reason=idle" : "/login";
+  }
+
+  function resetIdleTimer() {
+    if (idleTimerId) clearTimeout(idleTimerId);
+    idleTimerId = setTimeout(() => {
+      performSecureLogout(true);
+    }, IDLE_TIMEOUT_MS);
+  }
+
+  ["mousemove", "mousedown", "keydown", "touchstart", "scroll", "input"].forEach((evt) => {
+    document.addEventListener(
+      evt,
+      () => {
+        resetIdleTimer();
+        resetVideoIdleTimer();
+      },
+      { passive: true }
+    );
+  });
+  resetIdleTimer();
 
   // Restore session on browser refresh
   async function restoreSession() {
@@ -870,7 +1167,7 @@
         $("chatLog").innerHTML = "";
         let lastQId = null;
         transcript.messages.forEach((m) => {
-          appendMessage(m.speaker, m.message_text);
+          appendMessage(m.speaker, m.message_text, m.created_at, false);
           if (m.speaker === "interviewer") lastQId = m.question_id;
         });
         state.mode = session.mode || "text";
@@ -878,21 +1175,12 @@
         state.questionNumber = (session.current_question_index || 0) + 1;
         state.totalQuestions = session.total_questions || 8;
         updateInterviewHeader();
-        if (state.mode === "video") {
-          $("videoStatusText").textContent = "Local Video & Voice Mode active.";
-          if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-            navigator.mediaDevices
-              .getUserMedia({ audio: true, video: true })
-              .then((stream) => {
-                state.localStream = stream;
-                const localVideo = $("localVideo");
-                localVideo.srcObject = stream;
-                localVideo.classList.remove("hidden");
-              })
-              .catch(() => { });
-          }
-        }
         goToStep(5);
+        if (state.mode === "video") {
+          initBeyondPresenceConnection()
+            .then(() => startVoiceActivityMonitor())
+            .catch((err) => showAlert(err.message));
+        }
       } else if (session.status === "completed") {
         try {
           const result = await apiFetch(`/sessions/${state.sessionId}/result`);
@@ -908,5 +1196,26 @@
     }
   }
 
+  async function loadCurrentUser() {
+    try {
+      const resp = await fetch("/api/v1/auth/me");
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const name = data?.user?.full_name;
+      if (name && !data.user.is_demo) {
+        const pill = $("userPill");
+        pill.textContent = name;
+        pill.classList.remove("hidden");
+        const nameInput = $("candidateName");
+        if (nameInput && !nameInput.value) {
+          nameInput.value = name;
+        }
+      }
+    } catch {
+      // Ignore if unauthenticated
+    }
+  }
+
+  loadCurrentUser();
   restoreSession();
 })();

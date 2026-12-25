@@ -8,6 +8,7 @@ from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response,
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.logging import logger
 from app.core.security import (
     create_auth_token,
@@ -55,10 +56,12 @@ class LoginRequest(BaseModel):
 
 
 def _set_auth_cookie(response: Response, token: str) -> None:
+    is_prod = get_settings().APP_ENV.lower() == "production"
     response.set_cookie(
         key=AUTH_COOKIE_NAME,
         value=token,
         httponly=True,
+        secure=is_prod,
         samesite="lax",
         max_age=60 * 60 * 24 * 7,
         path="/",

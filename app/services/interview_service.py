@@ -1,11 +1,13 @@
 """Interview orchestration service managing state transitions and persistence."""
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
+
+from app.core.config import get_settings
 
 from app.models.message import InterviewMessage
 from app.models.result import InterviewResult
@@ -205,7 +207,7 @@ def submit_answer(
 
     # Persist candidate answer BEFORE requesting next question / follow-up
     seq = _next_sequence_number(db, session.id)
-    stored_text = "[Skipped by candidate]" if skipped else answer_text.strip()
+    stored_text = "Skipped by candidate." if skipped else answer_text.strip()
     db.add(
         InterviewMessage(
             session_id=session.id,
@@ -321,3 +323,18 @@ def end_interview(db: Session, session: InterviewSession) -> InterviewSession:
         db.commit()
         db.refresh(session)
     return session
+
+
+def cleanup_expired_sessions(db: Session, retention_hours: Optional[int] = None) -> int:
+    """Delete interview sessions older than RETENTION_HOURS for privacy compliance."""
+    hours = retention_hours if retention_hours is not None else get_settings().RETENTION_HOURS
+    if hours <= 0:
+        return 0
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    expired = db.query(InterviewSession).filter(InterviewSession.created_at < cutoff).all()
+    count = len(expired)
+    for sess in expired:
+        db.delete(sess)
+    if count:
+        db.commit()
+    return count

@@ -47,6 +47,11 @@ class Settings(BaseSettings):
 
     RATE_LIMIT_REQUESTS: int = 60
     RATE_LIMIT_WINDOW_SECONDS: int = 60
+    ALLOWED_ORIGINS: str = "http://127.0.0.1:8000,http://localhost:8000"
+
+    @property
+    def allowed_origins_list(self) -> list[str]:
+        return [o.strip() for o in self.ALLOWED_ORIGINS.split(",") if o.strip()]
 
     @property
     def max_upload_bytes(self) -> int:

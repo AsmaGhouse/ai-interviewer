@@ -2,6 +2,7 @@
 
 import time
 import uuid
+from typing import List, Optional, Tuple
 
 import httpx
 import jwt
@@ -83,6 +84,7 @@ def _create_managed_beyond_presence_session(
     session_id: str,
     target_role: str = "",
     candidate_name: str = "",
+    questions: Optional[List[str]] = None,
 ) -> VideoSessionResponse:
     """Use Beyond Presence /v1/livekit-rooms or /v1/calls with BEYOND_PRESENCE_API_KEY."""
     headers = {"x-api-key": api_key, "Content-Type": "application/json"}
@@ -107,20 +109,57 @@ def _create_managed_beyond_presence_session(
                 if isinstance(ag_items, list) and ag_items:
                     agent_id = str(ag_items[0].get("id") or "")
 
+            role_ctx = f" for a {target_role} role" if target_role else ""
+            cand_ctx = f" interviewing {candidate_name}" if candidate_name else ""
+            q_list_text = ""
+            if questions:
+                numbered = "\n".join(f"{i}. {q}" for i, q in enumerate(questions, start=1))
+                q_list_text = (
+                    "\n\nAsk ONLY these prepared interview questions one at a time in order, "
+                    "waiting for the candidate's answer after each:\n"
+                    f"{numbered}"
+                )
+            system_prompt = (
+                f"You are a professional mock interviewer{role_ctx}{cand_ctx}. "
+                "Ask one clear question at a time and listen carefully to the candidate."
+                f"{q_list_text}"
+            )
+            greeting = (
+                f"Hello {candidate_name or 'there'}! I am your AI interviewer"
+                f"{role_ctx}. Whenever you're ready, let's begin with your first question: "
+                f"{questions[0]}"
+                if questions
+                else f"Hello {candidate_name or 'there'}! I am your AI interviewer{role_ctx}. Let's begin!"
+            )
+
             if not agent_id and avatar_id:
-                role_ctx = f" for a {target_role} role" if target_role else ""
-                cand_ctx = f" interviewing {candidate_name}" if candidate_name else ""
                 create_ag = client.post(
                     f"{base_url}/agents",
                     headers=headers,
                     json={
                         "name": "AI Interviewer",
                         "avatar_id": avatar_id,
-                        "system_prompt": f"You are a professional mock interviewer{role_ctx}{cand_ctx}. Ask one clear question at a time.",
+                        "system_prompt": system_prompt,
+                        "greeting": greeting,
+                        "max_session_length_minutes": 5,
                     },
                 )
                 if create_ag.status_code in (200, 201):
                     agent_id = str(create_ag.json().get("id") or "")
+            elif agent_id and questions:
+                # Sync the current session's role, questions, and 5-minute duration into Beyond Presence
+                try:
+                    client.patch(
+                        f"{base_url}/agents/{agent_id}",
+                        headers=headers,
+                        json={
+                            "system_prompt": system_prompt,
+                            "greeting": greeting,
+                            "max_session_length_minutes": 5,
+                        },
+                    )
+                except Exception:
+                    pass
 
             if agent_id:
                 # Try documented /v1/livekit-rooms first, then /v1/calls
@@ -228,11 +267,76 @@ def _create_managed_beyond_presence_session(
     )
 
 
+def fetch_latest_beyond_presence_qa() -> List[Tuple[str, str]]:
+    """Fetch the most recent Beyond Presence conversation transcript as (question, answer) pairs."""
+    settings = get_settings()
+    api_key = settings.BEYOND_PRESENCE_API_KEY.strip()
+    if not api_key:
+        return []
+
+    base_url = settings.BEYOND_PRESENCE_API_URL.rstrip("/")
+    headers = {"x-api-key": api_key}
+    try:
+        with httpx.Client(timeout=12.0) as client:
+            conv_resp = client.get(f"{base_url}/conversations", headers=headers)
+            if conv_resp.status_code != 200:
+                return []
+            conv_data = conv_resp.json()
+            convs = conv_data.get("data") if isinstance(conv_data, dict) else conv_data
+            if not isinstance(convs, list) or not convs:
+                return []
+
+            # Pick the most recent conversation
+            latest_id = str(convs[0].get("id") or "")
+            if not latest_id:
+                return []
+
+            msg_resp = client.get(
+                f"{base_url}/conversations/{latest_id}/messages", headers=headers
+            )
+            if msg_resp.status_code != 200:
+                return []
+            msg_data = msg_resp.json()
+            messages = msg_data.get("data") if isinstance(msg_data, dict) else msg_data
+            if not isinstance(messages, list):
+                return []
+
+        qa_pairs: List[Tuple[str, str]] = []
+        pending_question: Optional[str] = None
+        pending_answer: Optional[str] = None
+        for m in messages:
+            if not isinstance(m, dict):
+                continue
+            sender = str(m.get("sender") or m.get("role") or "").lower()
+            text = str(m.get("message") or m.get("content") or m.get("text") or "").strip()
+            if not text:
+                continue
+            if sender in ("agent", "assistant", "ai", "bot", "interviewer"):
+                if pending_question is not None and pending_answer is not None:
+                    qa_pairs.append((pending_question, pending_answer))
+                    pending_question = text
+                    pending_answer = None
+                elif pending_question is not None:
+                    pending_question = f"{pending_question} {text}".strip()
+                else:
+                    pending_question = text
+            elif sender in ("user", "candidate", "human"):
+                if pending_question is not None:
+                    pending_answer = f"{pending_answer} {text}".strip() if pending_answer else text
+        if pending_question is not None:
+            qa_pairs.append((pending_question, pending_answer or ""))
+        return qa_pairs
+    except Exception as exc:
+        logger.warning("Could not fetch Beyond Presence transcript: %s", type(exc).__name__)
+        return []
+
+
 def create_video_session(
     session_id: str,
     consent_given: bool,
     target_role: str = "",
     candidate_name: str = "",
+    questions: Optional[List[str]] = None,
 ) -> VideoSessionResponse:
     """Initialise a Beyond Presence + LiveKit session, or return graceful text fallback."""
     if not consent_given:
@@ -273,6 +377,7 @@ def create_video_session(
             session_id=session_id,
             target_role=target_role,
             candidate_name=candidate_name,
+            questions=questions,
         )
 
     avatar_id = settings.BEYOND_PRESENCE_AVATAR_ID.strip()

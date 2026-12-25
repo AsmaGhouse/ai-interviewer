@@ -251,8 +251,12 @@ def test_video_session_fallback_when_unconfigured(client, monkeypatch):
     workspace = client.get("/interview")
     assert workspace.status_code == 200
     assert 'id="videoPanel"' in workspace.text
-    assert 'id="localVideo"' in workspace.text
-    assert "/static/js/app.js?v=10" in workspace.text
+    assert 'id="avatarEmbedFrame"' in workspace.text
+    assert 'id="logoutBtn"' in workspace.text
+    assert 'id="userPill"' in workspace.text
+    assert 'id="confirmModal"' in workspace.text
+    assert "/static/css/theme.css?v=37" in workspace.text
+    assert "/static/js/app.js?v=37" in workspace.text
 
 
 def test_voice_transcription_endpoint(client):
@@ -460,3 +464,113 @@ def test_beyond_presence_verify_and_managed_livekit_rooms(client, monkeypatch):
         assert vid.json()["livekit_token"] == "tok-abc"
 
     get_settings.cache_clear()
+
+
+def test_security_headers_patch_end_early_and_retention(client, db_session):
+    from datetime import datetime, timedelta, timezone
+    from app.models.session import InterviewSession
+    from app.services.interview_service import cleanup_expired_sessions
+
+    resp = client.get("/health")
+    assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert resp.headers.get("X-Frame-Options") == "DENY"
+
+    # Create session, update role via PATCH, upload & end early
+    created = client.post(
+        "/api/v1/sessions",
+        json={"candidate_name": "Sam", "target_role": "Backend Dev"},
+    )
+    sid = created.json()["session_id"]
+    headers = {"X-Session-Token": created.json()["session_token"]}
+
+    patched = client.patch(
+        f"/api/v1/sessions/{sid}",
+        headers=headers,
+        json={"target_role": "FastAPI Engineer"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["target_role"] == "FastAPI Engineer"
+
+    pdf_bytes = make_pdf_bytes("Sam - FastAPI Engineer. Built Python APIs and SQLite schemas.")
+    assert (
+        client.post(
+            f"/api/v1/sessions/{sid}/resume",
+            headers=headers,
+            files={"file": ("sam.pdf", pdf_bytes, "application/pdf")},
+        ).status_code
+        == 200
+    )
+
+    with patch("app.services.groq_service.GroqService.chat_json", side_effect=_mock_groq_router):
+        assert client.post(f"/api/v1/sessions/{sid}/resume/analyse", headers=headers).status_code == 200
+        assert (
+            client.post(
+                f"/api/v1/sessions/{sid}/interview/start",
+                headers=headers,
+                json={"mode": "text", "consent_given": True},
+            ).status_code
+            == 200
+        )
+        ended = client.post(f"/api/v1/sessions/{sid}/interview/end", headers=headers)
+        assert ended.status_code == 200
+        assert ended.json()["status"] == "completed"
+
+        evaluated = client.post(f"/api/v1/sessions/{sid}/evaluate", headers=headers)
+        assert evaluated.status_code == 200
+        # All questions unanswered -> overall score 0.0 and Not enough evidence
+        assert evaluated.json()["overall_score"] == 0.0
+        assert evaluated.json()["dimensions"][0]["not_enough_evidence"] is True
+
+    # Retention cleanup removes expired sessions
+    sess_obj = db_session.query(InterviewSession).filter(InterviewSession.id == sid).first()
+    sess_obj.created_at = datetime.now(timezone.utc) - timedelta(hours=48)
+    db_session.commit()
+    assert cleanup_expired_sessions(db_session, retention_hours=24) == 1
+    assert db_session.query(InterviewSession).filter(InterviewSession.id == sid).first() is None
+
+
+def test_video_scorecard_uses_beyond_presence_transcript(client):
+    res = client.post(
+        "/api/v1/sessions",
+        json={"candidate_name": "Alex", "target_role": "React Developer"},
+    )
+    sid = res.json()["session_id"]
+    headers = {"X-Session-Token": res.json()["session_token"]}
+
+    pdf_bytes = make_pdf_bytes("Alex - React Developer. Built SPA apps with React Hooks and Context.")
+    assert (
+        client.post(
+            f"/api/v1/sessions/{sid}/resume",
+            headers=headers,
+            files={"file": ("alex.pdf", pdf_bytes, "application/pdf")},
+        ).status_code
+        == 200
+    )
+
+    bey_qa = [
+        (
+            "Tell me about a challenging React bug you fixed.",
+            "I debugged a stale closure in useEffect by adding the missing dependency and cleanup function.",
+        )
+    ]
+
+    with (
+        patch("app.services.groq_service.GroqService.chat_json", side_effect=_mock_groq_router),
+        patch("app.services.scoring_service.fetch_latest_beyond_presence_qa", return_value=bey_qa),
+    ):
+        assert client.post(f"/api/v1/sessions/{sid}/resume/analyse", headers=headers).status_code == 200
+        assert (
+            client.post(
+                f"/api/v1/sessions/{sid}/interview/start",
+                headers=headers,
+                json={"mode": "video", "consent_given": True},
+            ).status_code
+            == 200
+        )
+        assert client.post(f"/api/v1/sessions/{sid}/interview/end", headers=headers).status_code == 200
+        evaluated = client.post(f"/api/v1/sessions/{sid}/evaluate", headers=headers)
+        assert evaluated.status_code == 200
+        sc = evaluated.json()
+        assert sc["overall_score"] > 0
+        assert sc["question_feedback"][0]["question"] == "Tell me about a challenging React bug you fixed."
+        assert sc["question_feedback"][0]["skipped"] is False

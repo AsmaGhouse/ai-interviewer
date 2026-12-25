@@ -6,16 +6,17 @@ Rules:
 3. Reward accurate technical reasoning, clarity, and relevant concrete examples. Do NOT reward verbosity alone.
 4. Do NOT infer or score personality, honesty, intelligence, employability, appearance, accent, emotion, or demographic traits.
 5. If the answer was skipped, empty, or lacks enough substance to judge a dimension, set "not_enough_evidence": true and leave uncertain dimension scores as null instead of fabricating scores.
-6. Return ONLY a valid JSON object matching this exact structure:
+6. Set "score" (0.0 to 10.0) to reflect the candidate's answer quality and match the average of the dimension scores divided by 10 (e.g. if dimension scores average 75, set "score": 7.5). Never leave "score": 0 when the candidate gave a relevant or partially correct answer.
+7. Return ONLY a valid JSON object matching this exact structure (example values shown):
 {
   "question_id": "q1",
-  "score": 0,
+  "score": 7.5,
   "max_score": 10,
-  "technical_correctness": 0,
-  "role_relevance": 0,
-  "problem_solving": 0,
-  "communication_clarity": 0,
-  "resume_alignment": 0,
+  "technical_correctness": 75,
+  "role_relevance": 80,
+  "problem_solving": 70,
+  "communication_clarity": 75,
+  "resume_alignment": 75,
   "evidence": ["specific point quoted or paraphrased from the candidate's answer"],
   "strengths": ["specific strength"],
   "improvements": ["actionable improvement suggestion"],

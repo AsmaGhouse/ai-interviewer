@@ -1,0 +1,46 @@
+/* ==========================================================================
+   Central Theme Tokens — Edit colors here to update the entire application
+   ========================================================================== */
+:root {
+  /* Core Brand Palette */
+  --brand-navy: #1b274a;
+  --brand-navy-deep: #121b36;
+  --brand-sand: #e7d6ba;
+  --brand-sand-light: #f7f1e6;
+  --brand-accent: #f38c2b;
+  --brand-accent-dark: #d97719;
+
+  /* Semantic Tokens */
+  --navy: var(--brand-navy);
+  --navy-deep: var(--brand-navy-deep);
+  --sand: var(--brand-sand);
+  --sand-light: var(--brand-sand-light);
+  --accent: var(--brand-accent);
+  --accent-dark: var(--brand-accent-dark);
+
+  --primary: var(--brand-accent);
+  --primary-dark: var(--brand-accent-dark);
+  --secondary: var(--brand-navy);
+
+  --bg: #faf8f4;
+  --surface: #ffffff;
+  --surface-soft: #f6f1e8;
+  --border: #e5dccb;
+  --text: var(--brand-navy);
+  --muted: #4b5675;
+
+  /* Status Tokens */
+  --danger: #dc2626;
+  --info-bg: var(--brand-sand-light);
+  --info-border: var(--brand-sand);
+  --error-bg: #fef2f2;
+  --error-border: #fecaca;
+  --success-bg: #ecfdf5;
+  --success-border: #a7f3d0;
+
+  /* Elevation & Shape */
+  --radius: 16px;
+  --shadow-sm: 0 4px 14px rgba(27, 39, 74, 0.06);
+  --shadow-md: 0 20px 44px -14px rgba(27, 39, 74, 0.16);
+  --shadow-lg: 0 24px 48px -12px rgba(27, 39, 74, 0.18);
+}
